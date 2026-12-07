@@ -1,0 +1,498 @@
+
+ Q1
+SELECT r.Id, r.FirstName, r.LastName, p.Title
+FROM Researcher r
+LEFT JOIN WorksOn w ON w.ResearcherId = r.Id
+LEFT JOIN ResearchProject p ON p.Id = w.ProjectId;
+
+ Q2
+SELECT p.Title, r.FirstName + ' ' + r.LastName AS LeadResearcher, r.Email
+FROM ResearchProject p
+JOIN Researcher r ON r.Id = p.LeadResearcherId
+WHERE EXISTS (SELECT 1 FROM Grants g WHERE g.ProjectId = p.Id);
+
+ Q3
+SELECT r.Id, r.LastName, pub.Id AS PublicationId, pub.Title
+FROM Researcher r
+CROSS JOIN Publication pub;
+--Bad for production: rows = researchers x publications, huge CPU / memory / IO cost, and the pairs are meaningless.
+
+  Q4
+SELECT sup.FirstName + ' ' + sup.LastName AS Supervisor,
+       sub.FirstName + ' ' + sub.LastName AS Supervisee,
+       s.StartDate, s.Role
+FROM Supervision s
+JOIN Researcher sup ON sup.Id = s.SupervisorId
+JOIN Researcher sub ON sub.Id = s.SuperviseeId;
+
+ Q5
+SELECT r.*
+FROM Researcher r
+WHERE EXISTS(SELECT 1 FROM PublicationAuthor pa WHERE pa.ResearcherId = r.Id)
+  AND NOT EXISTS(SELECT 1
+                  FROM WorksOn w
+                  JOIN ResearchProject p ON p.Id = w.ProjectId
+                  WHERE w.ResearcherId = r.Id AND p.Status = 'Active');
+
+  Q6
+SELECT TOP(5) WITH TIES *
+FROM Publication
+ORDER BY CitationCount DESC;
+
+ Q7
+SELECT *
+FROM Researcher
+ORDER BY LastName
+OFFSET 10 ROWS FETCH NEXT 10 ROWS ONLY;
+
+ Q8
+    Same result here, but not identical in general.
+    TOP: T - SQL only, ORDER BY optional, supports WITH TIES / PERCENT, cannot skip rows.
+   OFFSET - FETCH: ANSI standard, requires ORDER BY, supports skipping rows(paging) and variables.
+
+  Q9
+SELECT Id, FirstName, LastName, Building, DateOfBirth,
+       ROW_NUMBER() OVER(PARTITION BY Building ORDER BY DateOfBirth ASC) AS SeqIndex
+FROM Researcher;
+
+ Q10
+SELECT Title, Type, CitationCount,
+       RANK() OVER(PARTITION BY Type ORDER BY CitationCount DESC) AS PubRank
+FROM Publication;
+
+ Q11
+SELECT Id, Title, Status, Budget,
+       RANK()       OVER(PARTITION BY Status ORDER BY Budget DESC) AS RankWithGaps,
+       DENSE_RANK() OVER(PARTITION BY Status ORDER BY Budget DESC) AS RankNoGaps
+FROM ResearchProject;
+ RANK: ties share a rank and the next rank is skipped(1, 1, 3).
+ DENSE_RANK: ties share a rank and no rank is skipped(1, 1, 2).
+
+ Q12
+SELECT r.Id, r.FirstName + ' ' + r.LastName AS FullName,
+       COUNT(pa.PublicationId) AS PublicationCount,
+       NTILE(4) OVER(ORDER BY COUNT(pa.PublicationId)) AS GroupNumber
+FROM Researcher r
+LEFT JOIN PublicationAuthor pa ON pa.ResearcherId = r.Id
+GROUP BY r.Id, r.FirstName, r.LastName;
+
+ Q13
+  FROM->WHERE->GROUP BY->HAVING->SELECT->ORDER BY->TOP / OFFSET - FETCH
+
+  Q14
+  Error: WHERE runs before GROUP BY / SELECT, so the alias and aggregate cannot be used there.Use HAVING.
+SELECT ResearcherId, COUNT(*) AS ProjectCount
+FROM WorksOn
+GROUP BY ResearcherId
+HAVING COUNT(*) > 2;
+
+ Q15
+SELECT FirstName + ISNULL(' ' + MiddleName, '') + ' ' + LastName AS FullName,
+       LOWER(Email) AS Email,
+       DATEDIFF(YEAR, DateOfBirth, GETDATE())
+         - CASE WHEN DATEADD(YEAR, DATEDIFF(YEAR, DateOfBirth, GETDATE()), DateOfBirth) > GETDATE()
+                THEN 1 ELSE 0 END AS Age
+FROM Researcher;
+
+ Q16
+SELECT Id, Title,
+       DATEDIFF(DAY, StartDate, ISNULL(EndDate, GETDATE())) AS DurationDays,
+       DATENAME(MONTH, StartDate) AS StartMonth,
+       YEAR(StartDate) AS StartYear
+FROM ResearchProject;
+
+ Q17
+SELECT *
+FROM Researcher
+WHERE Email LIKE '%@university.edu';
+
+ Q18
+SELECT Id, FirstName,
+       ISNULL(MiddleName, 'N/A') AS MiddleName,
+       LastName, Email, Building,
+       ISNULL(CAST(RoomNumber AS VARCHAR(20)), 'N/A') AS RoomNumber
+FROM Researcher;
+
+ Q19
+SELECT Id, Title, Budget,
+       CASE WHEN Budget < 50000 THEN 'Small'
+            WHEN Budget BETWEEN 50000 AND 150000 THEN 'Medium'
+            ELSE 'Large' END AS BudgetCategory
+FROM ResearchProject;
+
+ Q20
+SELECT r.FirstName + ' ' + r.LastName AS FullName, SUM(p.Budget) AS TotalBudget
+FROM Researcher r
+JOIN ResearchProject p ON p.LeadResearcherId = r.Id
+GROUP BY r.Id, r.FirstName, r.LastName;
+
+ Q21
+SELECT Building, COUNT(*) AS ResearcherCount
+FROM Researcher
+GROUP BY Building
+HAVING COUNT(*) > 3;
+
+ Q22
+SELECT Type,
+       AVG(CAST(CitationCount AS DECIMAL(10, 2))) AS AvgCitations,
+       SUM(CitationCount) AS TotalCitations,
+       COUNT(*) AS PublicationCount
+FROM Publication
+GROUP BY Type
+HAVING AVG(CAST(CitationCount AS DECIMAL(10, 2))) > 50;
+
+ Q23
+SELECT ResearcherId, COUNT(*) AS ProjectCount, SUM(HoursPerWeek) AS TotalHours
+FROM WorksOn
+GROUP BY ResearcherId
+HAVING COUNT(*) > 2 AND SUM(HoursPerWeek) > 60;
+
+ Q24
+SELECT *
+FROM ResearchProject
+WHERE Budget > (SELECT AVG(Budget) FROM ResearchProject) ;
+
+ Q25
+SELECT r.*
+FROM Researcher r
+WHERE (SELECT COUNT(*) FROM PublicationAuthor pa WHERE pa.ResearcherId = r.Id)
+    > (SELECT AVG(CAST(x.Cnt AS FLOAT))
+       FROM (SELECT (SELECT COUNT(*) FROM PublicationAuthor pa2 WHERE pa2.ResearcherId = r2.Id) AS Cnt
+             FROM Researcher r2
+             WHERE r2.Building = r.Building) x);
+
+ Q26
+SELECT r.*
+FROM Researcher r
+WHERE EXISTS (SELECT 1 FROM Supervision s WHERE s.SupervisorId = r.Id);
+
+ Q27
+SELECT p.Id, p.Title,
+       (SELECT COUNT(*) FROM WorksOn w WHERE w.ProjectId = p.Id) AS ResearcherCount
+FROM ResearchProject p;
+
+ Q28
+SELECT MAX(Budget) AS SecondHighestBudget
+FROM ResearchProject
+WHERE Budget < (SELECT MAX(Budget) FROM ResearchProject);
+
+ Q29(UNION)
+SELECT Email AS [Contact Information] FROM Researcher
+UNION
+SELECT AgencyName FROM Grants;
+
+ Q29
+SELECT r.*
+FROM Researcher r
+WHERE EXISTS (SELECT 1 FROM WorksOn w WHERE w.ResearcherId = r.Id)
+  AND NOT EXISTS (SELECT 1 FROM PublicationAuthor pa WHERE pa.ResearcherId = r.Id);
+
+ Q30
+SELECT SupervisorId FROM Supervision
+INTERSECT
+SELECT LeadResearcherId FROM ResearchProject;
+
+ CTE 1
+WITH WeeklyHours AS (
+    SELECT ResearcherId, SUM(HoursPerWeek) AS TotalHours
+    FROM WorksOn
+    GROUP BY ResearcherId
+)
+SELECT r.Id, r.FirstName, r.LastName, wh.TotalHours
+FROM WeeklyHours wh
+JOIN Researcher r ON r.Id = wh.ResearcherId
+WHERE wh.TotalHours > 40;
+
+--CTE 2
+WITH LeaderBudget AS (
+    SELECT LeadResearcherId AS ResearcherId, SUM(Budget) AS TotalBudget
+    FROM ResearchProject
+    GROUP BY LeadResearcherId
+),
+PubCount AS (
+    SELECT ResearcherId, COUNT(*) AS PubCount
+    FROM PublicationAuthor
+    GROUP BY ResearcherId
+)
+SELECT r.Id, r.FirstName + ' ' + r.LastName AS FullName, b.TotalBudget, p.PubCount
+FROM LeaderBudget b
+JOIN PubCount p ON p.ResearcherId = b.ResearcherId
+JOIN Researcher r ON r.Id = b.ResearcherId
+WHERE b.TotalBudget > 100000 AND p.PubCount >= 3;
+GO
+
+ Q31
+CREATE FUNCTION dbo.fn_ProjectActiveDays (@ProjectId VARCHAR(10))
+RETURNS INT
+AS
+BEGIN
+    DECLARE @Days INT;
+SELECT @Days = DATEDIFF(DAY, StartDate, ISNULL(EndDate, GETDATE()))
+    FROM ResearchProject
+    WHERE Id = @ProjectId;
+RETURN @Days;
+END;
+GO
+
+ Q32
+CREATE FUNCTION dbo.fn_ResearcherProjects (@ResearcherId INT)
+RETURNS TABLE
+AS
+RETURN
+(
+    SELECT p.Title, w.Role, w.HoursPerWeek
+    FROM WorksOn w
+    JOIN ResearchProject p ON p.Id = w.ProjectId
+    WHERE w.ResearcherId = @ResearcherId
+);
+GO
+
+ Q33
+CREATE FUNCTION dbo.fn_ResearcherStats (@ResearcherId INT)
+RETURNS @Result TABLE
+(
+    TotalProjects      INT,
+    TotalPublications  INT,
+    TotalHoursPerWeek  INT,
+    AvgCitationsPerPub DECIMAL(10,2)
+)
+AS
+BEGIN
+    DECLARE @Projects INT, @Pubs INT, @Hours INT, @AvgCit DECIMAL(10,2);
+
+SELECT @Projects = COUNT(*), @Hours = ISNULL(SUM(HoursPerWeek), 0)
+    FROM WorksOn WHERE ResearcherId = @ResearcherId;
+
+SELECT @Pubs = COUNT(*), @AvgCit = ISNULL(AVG(CAST(p.CitationCount AS DECIMAL(10, 2))), 0)
+    FROM PublicationAuthor pa
+    JOIN Publication p ON p.Id = pa.PublicationId
+    WHERE pa.ResearcherId = @ResearcherId;
+
+INSERT INTO @Result VALUES (@Projects, @Pubs, @Hours, @AvgCit);
+RETURN;
+END;
+GO
+   Multi - statement TVF is preferred when the logic needs several statements (variables, IF/WHILE,
+   intermediate steps). Inline TVF is faster because the optimizer expands it like a view.
+
+ Q34
+CREATE NONCLUSTERED INDEX IX_ResearchProject_Status_StartDate
+ON ResearchProject (Status, StartDate);
+GO
+
+ Q35
+   Clustered: defines the physical order of the data (leaf level = data pages). Only ONE per table.
+   Non-clustered: separate structure with pointers to the rows. Up to 999 per table.
+   Creating a clustered index rebuilds the existing non-clustered indexes (their row locator changes).
+
+ Q36
+CREATE NONCLUSTERED INDEX IX_Researcher_Email
+ON Researcher (Email)
+INCLUDE (FirstName, LastName);
+--Covering index: contains all columns the query needs, so no key lookup to the table is required.
+GO
+
+ Q37
+CREATE VIEW dbo.ActiveProjectSummary
+AS
+SELECT p.Title,
+       lead.FirstName + ' ' + lead.LastName AS LeaderName,
+       COUNT(w.ResearcherId) AS TeamMembers,
+       ISNULL(SUM(w.HoursPerWeek), 0) AS TotalHoursPerWeek,
+       p.Budget AS TotalBudget
+FROM ResearchProject p
+JOIN Researcher lead ON lead.Id = p.LeadResearcherId
+LEFT JOIN WorksOn w ON w.ProjectId = p.Id
+WHERE p.Status = 'Active'
+GROUP BY p.Id, p.Title, lead.FirstName, lead.LastName, p.Budget;
+GO
+
+ Q38
+CREATE VIEW dbo.ResearcherPublicationStats
+WITH SCHEMABINDING
+AS
+SELECT r.Id AS ResearcherId, r.FirstName, r.LastName,
+       COUNT_BIG(*) AS TotalPublications
+FROM dbo.Researcher r
+JOIN dbo.PublicationAuthor pa ON pa.ResearcherId = r.Id
+GROUP BY r.Id, r.FirstName, r.LastName;
+GO
+CREATE UNIQUE CLUSTERED INDEX UCX_ResearcherPublicationStats
+ON dbo.ResearcherPublicationStats (ResearcherId);
+GO
+
+ Q39
+  Requirements: WITH SCHEMABINDING, two-part names, unique clustered index first, COUNT_BIG(*) with GROUP BY,
+  deterministic expressions only.
+  Restrictions: no TOP, DISTINCT, UNION, subqueries, outer joins, self-joins, AVG/MIN/MAX, HAVING, ORDER BY.
+  Benefit: results are stored physically, so joins/aggregations are not recomputed on each query.
+  Use it when the data is read often, written rarely, and the query is expensive (aggregation/joins).
+
+ Q40
+CREATE PROCEDURE dbo.AddResearcherToProject
+    @ResearcherId INT,
+    @ProjectId    VARCHAR(10),
+    @JoinDate     DATE,
+    @Role         VARCHAR(50),
+    @HoursPerWeek INT
+AS
+BEGIN
+    BEGIN TRY
+        IF NOT EXISTS (SELECT 1 FROM Researcher WHERE Id = @ResearcherId) RETURN -1;
+IF NOT EXISTS (SELECT 1 FROM ResearchProject WHERE Id = @ProjectId) RETURN -1;
+IF EXISTS(SELECT 1 FROM WorksOn WHERE ResearcherId = @ResearcherId AND ProjectId = @ProjectId) RETURN - 1;
+
+INSERT INTO WorksOn(ResearcherId, ProjectId, JoinDate, Role, HoursPerWeek)
+        VALUES (@ResearcherId, @ProjectId, @JoinDate, @Role, @HoursPerWeek);
+
+RETURN 0;
+END TRY
+    BEGIN CATCH
+        RETURN -1;
+END CATCH
+END;
+GO
+
+ Q41
+CREATE PROCEDURE dbo.UpdateProjectStatus
+    @ProjectId VARCHAR(10)
+AS
+BEGIN
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+IF NOT EXISTS (SELECT 1 FROM ResearchProject WHERE Id = @ProjectId AND Status = 'Pending')
+            THROW 50001, 'Project not found or not Pending.', 1;
+IF NOT EXISTS (SELECT 1 FROM WorksOn WHERE ProjectId = @ProjectId)
+            THROW 50002, 'Project has no researchers.', 1;
+IF NOT EXISTS (SELECT 1 FROM Grants WHERE ProjectId = @ProjectId)
+            THROW 50003, 'Project has no funding.', 1;
+
+UPDATE ResearchProject SET Status = 'Active' WHERE Id = @ProjectId;
+
+COMMIT TRANSACTION;
+END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+THROW;
+END CATCH
+END;
+GO
+
+ Q42
+CREATE PROCEDURE dbo.GetResearcherTotals
+    @ResearcherId  INT,
+    @TotalProjects INT OUTPUT,
+    @TotalPubs     INT OUTPUT,
+    @TotalHours    INT OUTPUT
+AS
+BEGIN
+    SELECT @TotalProjects = COUNT(*), @TotalHours = ISNULL(SUM(HoursPerWeek), 0)
+    FROM WorksOn WHERE ResearcherId = @ResearcherId;
+
+SELECT @TotalPubs = COUNT(*)
+    FROM PublicationAuthor WHERE ResearcherId = @ResearcherId;
+END;
+GO
+
+ Q43
+CREATE TRIGGER dbo.trg_WorksOn_MaxProjects
+ON dbo.WorksOn
+AFTER INSERT
+AS
+BEGIN
+    IF EXISTS (SELECT 1
+               FROM WorksOn
+               WHERE ResearcherId IN (SELECT ResearcherId FROM inserted)
+               GROUP BY ResearcherId
+               HAVING COUNT(*) > 5)
+    BEGIN
+        ROLLBACK TRANSACTION;
+THROW 50010, 'A researcher cannot work on more than 5 projects.', 1;
+END
+END;
+GO
+
+ Q44
+CREATE TRIGGER dbo.trg_Project_AutoComplete
+ON dbo.ResearchProject
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    IF UPDATE(EndDate)
+        UPDATE p
+        SET Status = 'Completed'
+        FROM ResearchProject p
+        JOIN inserted i ON i.Id = p.Id
+        WHERE i.EndDate < CAST(GETDATE() AS DATE)
+          AND p.Status <> 'Completed';
+END;
+
+Q45
+CREATE TABLE dbo.GrantsAudit
+(
+    AuditId      INT IDENTITY(1,1) PRIMARY KEY,
+    GrantId      INT,
+    OldAmount    MONEY,
+    NewAmount    MONEY,
+    ModifiedBy   NVARCHAR(128),
+    ModifiedDate DATETIME
+);
+
+CREATE TRIGGER dbo.trg_Grants_Audit
+ON dbo.Grants
+AFTER UPDATE
+AS
+BEGIN
+    INSERT INTO dbo.GrantsAudit (GrantId, OldAmount, NewAmount, ModifiedBy, ModifiedDate)
+    SELECT d.Id, d.Amount, i.Amount, SYSTEM_USER, GETDATE()
+    FROM deleted d
+    JOIN inserted i ON i.Id = d.Id;
+END;
+
+
+ Q46
+DECLARE @ProjectId VARCHAR(10) = 'P100', @LeaderId INT = 1;
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+INSERT INTO ResearchProject(Id, Title, Status, Budget, StartDate, LeadResearcherId)
+    VALUES (@ProjectId, 'New Project', 'Pending', 200000, GETDATE(), @LeaderId);
+
+INSERT INTO WorksOn(ResearcherId, ProjectId, JoinDate, Role, HoursPerWeek)
+    VALUES (@LeaderId, @ProjectId, GETDATE(), 'Lead', 20);
+
+INSERT INTO Grants(ProjectId, AgencyName, Amount)
+    VALUES (@ProjectId, 'NSF', 150000);
+
+COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+SELECT ERROR_NUMBER() AS ErrorNumber, ERROR_MESSAGE() AS ErrorMessage;
+END CATCH;
+
+Q47
+ Atomicity: all steps succeed or none (project + leader + grant are created together or not at all).
+  Consistency: the database stays valid (foreign keys, constraints, the 5 - project limit).
+  Isolation: concurrent transactions do not see uncommitted changes (a grant amount being updated).
+ Durability: committed data survives a crash (a committed publication is not lost after restart).
+
+-- Q48
+-- Usually the same performance: the optimizer turns both into a semi join.
+-- Factors: indexes(WorksOn(ProjectId, ResearcherId)), statistics / row counts, NULL handling (NOT IN problem).
+-- EXISTS is safer and stops at the first match.
+
+-- Q49
+ 1) Index: ResearchProject(Status, StartDate DESC) INCLUDE(Title)
+ 2) Index: WorksOn(ProjectId) INCLUDE(ResearcherId)
+ 3) Rewrite: use INNER JOIN if projects without researchers are not needed, and add paging.
+ 4) Update statistics / rebuild fragmented indexes.
+
+ Q50
+   A (query each time): 
+   B (view): 
+   C (stored procedure): 
+   D (indexed view): 
+  Choice: C(stored procedure
